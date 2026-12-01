@@ -46,4 +46,10 @@
 
 ## 2025
 
+Starting this year, the challenge runs only December 1st - 12th. 
+
 - Python (🎄 24⭐)
+
+## 2026
+
+- Python (2⭐)
