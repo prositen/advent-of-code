@@ -1,5 +1,3 @@
-from collections import Counter
-
 from python.src.common import Day, timer, Timer
 
 
