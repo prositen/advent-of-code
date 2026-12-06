@@ -52,4 +52,4 @@ Starting this year, the challenge runs only December 1st - 12th.
 
 ## 2026
 
-- Python (10⭐)
+- Python (12⭐)

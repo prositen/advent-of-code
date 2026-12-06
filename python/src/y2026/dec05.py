@@ -1,4 +1,3 @@
-import sys
 from collections import deque
 
 from python.src.common import Day, timer, Timer
@@ -75,7 +74,7 @@ class Oct(Button):
         return oct(int(value))[2:]
 
     def __repr__(self):
-        return f'<Oct>'
+        return '<Oct>'
 
 
 class Bksp(Button):
@@ -88,7 +87,7 @@ class Bksp(Button):
         return value[:-1]
 
     def __repr__(self):
-        return f'<Bksp>'
+        return '<Bksp>'
 
 
 class FancyMicrowave:
