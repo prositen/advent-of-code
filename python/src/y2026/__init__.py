@@ -6,3 +6,4 @@ from python.src.y2026.dec04 import Dec04
 from python.src.y2026.dec05 import Dec05
 from python.src.y2026.dec06 import Dec06
 from python.src.y2026.dec07 import Dec07
+from python.src.y2026.dec08 import Dec08
