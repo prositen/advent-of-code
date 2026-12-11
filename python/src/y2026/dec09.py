@@ -127,32 +127,33 @@ class SoftServe:
             for pos, ch in self.mainboard.items()
         )
 
-    def connect_from(self, direction: Dir, pos: Pos, additional_positions: dict | None = None):
+    def connect_from(self, direction: Dir, pos: Pos):
 
-        neighbour = self.at(pos.rel(direction), additional_positions=additional_positions)
+        neighbour = self.at(pos.rel(direction))
         if neighbour == '.':
             return Trace.Unknown
         elif neighbour in self.CONNECT_FROM[direction]:
             return Trace.Open
         return Trace.Block
 
-    def at(self, pos: Pos, additional_positions: dict | None = None):
-        additional_positions = additional_positions or dict()
+    def at(self, pos: Pos):
         yx_pos = (pos.y, pos.x)
-        if rv := additional_positions.get(yx_pos, None):
-            return rv
-        if (pos.y, pos.x) in self.mainboard:
+        if yx_pos in self.mainboard:
             return self.mainboard[yx_pos]
         return None
 
-    def deduce(self, xy_pos, additional_positions: dict | None = None):
-        pos = Pos(*xy_pos)
-        up = self.connect_from(Dir.UP, pos, additional_positions)
-        right = self.connect_from(Dir.RIGHT, pos, additional_positions)
-        down = self.connect_from(Dir.DOWN, pos, additional_positions)
-        left = self.connect_from(Dir.LEFT, pos, additional_positions)
+    def neighbours(self, pos: Pos):
+        up = self.connect_from(Dir.UP, pos)
+        right = self.connect_from(Dir.RIGHT, pos)
+        down = self.connect_from(Dir.DOWN, pos)
+        left = self.connect_from(Dir.LEFT, pos)
 
-        match up, right, down, left:
+        return up, right, down, left
+
+    def deduce(self, xy_pos, avoid: Pos | None = None):
+        pos = Pos(*xy_pos)
+
+        match nbs := self.neighbours(pos):
             case ((Trace.Open, _, _, Trace.Open) | (_, Trace.Block, Trace.Block, _)):
                 return Tiles.UL
             case ((Trace.Open, _, Trace.Open, _) | (_, Trace.Block, _, Trace.Block)):
@@ -165,6 +166,84 @@ class SoftServe:
                 return Tiles.LR
             case ((_, Trace.Open, Trace.Open, _) | (Trace.Block, _, _, Trace.Block)):
                 return Tiles.DR
+
+        if avoid and sum(n.value for n in nbs) == 5:
+            return self.guess(pos, avoid, nbs)
+
+        return None
+
+    @staticmethod
+    def guess(pos: Pos, avoid: Pos, nbs: tuple[Trace, Trace, Trace, Trace]):
+        up, right, down, left = nbs
+        unknowns = (Trace.Unknown, Trace.Unknown)
+        if up == Trace.Open:
+            if (right, down) == unknowns:
+                if pos.rel(Dir.RIGHT) == avoid:
+                    return Tiles.UD
+                if pos.rel(Dir.DOWN) == avoid:
+                    return Tiles.UR
+            elif (right, left) == unknowns:
+                if pos.rel(Dir.RIGHT) == avoid:
+                    return Tiles.UL
+                if pos.rel(Dir.LEFT) == avoid:
+                    return Tiles.UR
+            elif (left, down) == unknowns:
+                if pos.rel(Dir.DOWN) == avoid:
+                    return Tiles.UL
+                if pos.rel(Dir.LEFT) == avoid:
+                    return Tiles.UD
+
+        elif right == Trace.Open:
+            if (up, down) == unknowns:
+                if pos.rel(Dir.UP) == avoid:
+                    return Tiles.DR
+                if pos.rel(Dir.DOWN) == avoid:
+                    return Tiles.UR
+            elif (up, left) == unknowns:
+                if pos.rel(Dir.UP) == avoid:
+                    return Tiles.LR
+                if pos.rel(Dir.LEFT) == avoid:
+                    return Tiles.UR
+            elif (down, left) == unknowns:
+                if pos.rel(Dir.DOWN) == avoid:
+                    return Tiles.LR
+                if pos.rel(Dir.LEFT) == avoid:
+                    return Tiles.DR
+
+        elif down == Trace.Open:
+            if (up, right) == unknowns:
+                if pos.rel(Dir.UP) == avoid:
+                    return Tiles.DR
+                if pos.rel(Dir.RIGHT) == avoid:
+                    return Tiles.UD
+            elif (up, left) == unknowns:
+                if pos.rel(Dir.UP) == avoid:
+                    return Tiles.DL
+                if pos.rel(Dir.LEFT) == avoid:
+                    return Tiles.UD
+            elif (right, left) == unknowns:
+                if pos.rel(Dir.RIGHT) == avoid:
+                    return Tiles.DL
+                if pos.rel(Dir.LEFT) == avoid:
+                    return Tiles.DR
+
+        elif left == Trace.Open:
+            if (up, right) == unknowns:
+                if pos.rel(Dir.UP) == avoid:
+                    return Tiles.LR
+                if pos.rel(Dir.RIGHT) == avoid:
+                    return Tiles.UL
+            elif (up, down) == unknowns:
+                if pos.rel(Dir.UP) == avoid:
+                    return Tiles.DL
+                if pos.rel(Dir.DOWN) == avoid:
+                    return Tiles.UL
+            elif (right, down) == unknowns:
+                if pos.rel(Dir.DOWN) == avoid:
+                    return Tiles.LR
+                if pos.rel(Dir.RIGHT) == avoid:
+                    return Tiles.DL
+
         return None
 
     def deduce_traces(self):
@@ -209,14 +288,44 @@ class SoftServe:
                 if self.connect_from(direction, p) == Trace.Open:
                     start_nodes.add((p.rel(direction), direction))
 
-        paths = list()
+        paths = dict()
         while start_nodes:
             start, start_dir = start_nodes.pop()
             end, end_dir = follow_trace(start, start_dir)
             start_nodes.discard((end, end_dir))
-            paths.append(((start, start_dir), (end, end_dir)))
+            paths[(start, start_dir.reverse())] = (end, end_dir.reverse())
+            paths[(end, end_dir.reverse())] = (start, start_dir.reverse())
 
         return paths
+
+    def connect_the_loop(self):
+        def find_candidates(_paths):
+            _q = list()
+            for start, end in _paths.items():
+                s_start = start[0].rel(start[1])
+                s_end = end[0].rel(end[1])
+                if abs(s_start.y - s_end.y) + abs(s_start.x - s_end.x) == 1:
+                    _q.append((start, end))
+            return _q
+
+        paths = self.simplify_graph()
+        q = find_candidates(paths)
+        while q:
+            (start, start_dir), (end, end_dir) = q.pop()
+            search = start.rel(start_dir)
+            yx_search = (search.y, search.x)
+            if tile := self.deduce(yx_search, end.rel(end_dir)):
+                self.mainboard[yx_search] = tile
+                self.damaged.discard(yx_search)
+                if not self.damaged:
+                    return
+                self.deduce_traces()
+                paths = self.simplify_graph()
+                q = find_candidates(paths)
+            else:
+                self.deduce(yx_search, end.rel(end_dir))
+
+        return
 
 
 class Dec09(Day, year=2026, day=9, title='Peaceful Parlor'):
@@ -231,7 +340,7 @@ class Dec09(Day, year=2026, day=9, title='Peaceful Parlor'):
     def part_2(self):
         s = SoftServe(self.instructions)
         s.deduce_traces()
-        paths = s.simplify_graph()
+        s.connect_the_loop()
         return s.estimated_print_time()
 
 
