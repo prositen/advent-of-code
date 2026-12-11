@@ -11,63 +11,24 @@ class Trace(Enum):
     Unknown = 2
 
 
-class Dir(Enum):
-    UP = 0
-    LEFT = 1
-    DOWN = 2
-    RIGHT = 3
-
-    @classmethod
-    def all_except(cls, d: Dir):
-        return {cls.UP, cls.DOWN, cls.RIGHT, cls.LEFT} - {d}
-
-    def reverse(self):
-        return Dir((self.value + 2) % 4)
-
-
-class Pos:
-    def __init__(self, y, x):
-        self.y = y
-        self.x = x
-
-    def __str__(self):
-        return f'({self.y}, {self.x})'
-
-    def rel(self, direction: Dir):
-        match direction:
-            case Dir.UP:
-                return Pos(self.y - 1, self.x)
-            case Dir.DOWN:
-                return Pos(self.y + 1, self.x)
-            case Dir.LEFT:
-                return Pos(self.y, self.x - 1)
-            case Dir.RIGHT:
-                return Pos(self.y, self.x + 1)
-
-    def cost(self):
-        return 1 + self.y + 1000 * self.x
-
-    def __hash__(self):
-        return hash((self.y, self.x))
-
-    def __eq__(self, value: object, /) -> bool:
-        return (value.y, value.x) == (self.y, self.x)
+UP = -1
+LEFT = -1j
+DOWN = 1
+RIGHT = 1j
 
 
 @dataclass(kw_only=True)
 class Shape:
     cost: int
-    exits: set[Dir] = field(default_factory=set)
-    entries: set[Dir] = field(default_factory=set)
+    exits: set[complex] = field(default_factory=set)
+    entries: set[complex] = field(default_factory=set)
 
     def __post_init__(self):
         if not self.entries:
             self.entries = self.exits
 
-    def move_through(self, from_dir: Dir):
-        rev = from_dir.reverse()
-        assert (rev in self.exits)
-        return (self.exits - {rev}).pop()
+    def move_through(self, from_dir: complex):
+        return (self.exits - {-from_dir}).pop()
 
 
 class Tiles(StrEnum):
@@ -82,22 +43,15 @@ class Tiles(StrEnum):
 
 
 SHAPES: dict[str, Shape] = {
-    Tiles.UD: Shape(cost=2, exits={Dir.UP, Dir.DOWN}),
-    Tiles.LR: Shape(cost=3, exits={Dir.LEFT, Dir.RIGHT}),
-    Tiles.DR: Shape(cost=5, exits={Dir.DOWN, Dir.RIGHT}, entries={Dir.LEFT, Dir.UP}),
-    Tiles.DL: Shape(cost=7, exits={Dir.DOWN, Dir.LEFT}, entries={Dir.RIGHT, Dir.UP}),
-    Tiles.UR: Shape(cost=11, exits={Dir.UP, Dir.RIGHT}, entries={Dir.LEFT, Dir.DOWN}),
-    Tiles.UL: Shape(cost=13, exits={Dir.UP, Dir.LEFT}, entries={Dir.RIGHT, Dir.DOWN}),
+    Tiles.UD: Shape(cost=2, exits={UP, DOWN}),
+    Tiles.LR: Shape(cost=3, exits={LEFT, RIGHT}),
+    Tiles.DR: Shape(cost=5, exits={DOWN, RIGHT}, entries={LEFT, UP}),
+    Tiles.DL: Shape(cost=7, exits={DOWN, LEFT}, entries={RIGHT, UP}),
+    Tiles.UR: Shape(cost=11, exits={UP, RIGHT}, entries={LEFT, DOWN}),
+    Tiles.UL: Shape(cost=13, exits={UP, LEFT}, entries={RIGHT, DOWN}),
     Tiles.BLOCK: Shape(cost=0),
     Tiles.DAMAGE: Shape(cost=0)
 }
-
-
-def shape_from_exits(a, b):
-    for tile, shape in SHAPES.items():
-        if shape.exits == {a, b}:
-            return tile
-    return None
 
 
 class SoftServe:
@@ -105,13 +59,13 @@ class SoftServe:
         direction: {k
                     for k, v in SHAPES.items()
                     if direction in v.entries}
-        for direction in Dir
+        for direction in {UP, DOWN, RIGHT, LEFT}
 
     }
 
     def __init__(self, mainboard):
         self.mainboard = defaultdict(str, {
-            (y, x): c
+            (y + x * 1j): c
             for y, row in enumerate(mainboard)
             for x, c in enumerate(row)
         })
@@ -123,37 +77,25 @@ class SoftServe:
 
     def estimated_print_time(self):
         return sum(
-            Pos(*pos).cost() * SHAPES[ch].cost
+            (1 + pos.real + 1000 * pos.imag) * SHAPES[ch].cost
             for pos, ch in self.mainboard.items()
         )
 
-    def connect_from(self, direction: Dir, pos: Pos):
+    def connect_from(self, direction: complex, pos: complex):
 
-        neighbour = self.at(pos.rel(direction))
+        neighbour = self.mainboard.get(pos + direction)
         if neighbour == '.':
             return Trace.Unknown
         elif neighbour in self.CONNECT_FROM[direction]:
             return Trace.Open
         return Trace.Block
 
-    def at(self, pos: Pos):
-        yx_pos = (pos.y, pos.x)
-        if yx_pos in self.mainboard:
-            return self.mainboard[yx_pos]
-        return None
-
-    def neighbours(self, pos: Pos):
-        up = self.connect_from(Dir.UP, pos)
-        right = self.connect_from(Dir.RIGHT, pos)
-        down = self.connect_from(Dir.DOWN, pos)
-        left = self.connect_from(Dir.LEFT, pos)
-
-        return up, right, down, left
-
-    def deduce(self, xy_pos, avoid: Pos | None = None):
-        pos = Pos(*xy_pos)
-
-        match nbs := self.neighbours(pos):
+    def deduce(self, pos: complex, avoid: complex | None = None):
+        nbs = (self.connect_from(UP, pos),
+               self.connect_from(RIGHT, pos),
+               self.connect_from(DOWN, pos),
+               self.connect_from(LEFT, pos))
+        match nbs:
             case ((Trace.Open, _, _, Trace.Open) | (_, Trace.Block, Trace.Block, _)):
                 return Tiles.UL
             case ((Trace.Open, _, Trace.Open, _) | (_, Trace.Block, _, Trace.Block)):
@@ -168,80 +110,104 @@ class SoftServe:
                 return Tiles.DR
 
         if avoid and sum(n.value for n in nbs) == 5:
-            return self.guess(pos, avoid, nbs)
+            return self.prevent_small_loop(pos, avoid, nbs)
 
         return None
 
     @staticmethod
-    def guess(pos: Pos, avoid: Pos, nbs: tuple[Trace, Trace, Trace, Trace]):
+    def prevent_small_loop(pos: complex, avoid: complex, nbs: tuple[Trace, Trace, Trace, Trace]):
+        """
+        Well isn't this a delight.
+
+        We know that 'pos' is next to a path of connected traces.
+        We know that 'avoid' is next to the other end of that same path.
+        We also know that 'pos' is next to two damaged traces and one block.
+
+        Find out if one of those damaged traces is next to the end path - if
+        so, return the other one: It's the only way to go that wouldn't form a
+        tiny illegal loop.
+
+        If not, we still don't know where to go. Return None and hope for better luch
+        later on.
+
+        :param pos: Find a tile for this pos
+        :param avoid: that shouldn't connect to this pos
+        :param nbs: neighbor trace states
+        :return: tile or none
+        """
         up, right, down, left = nbs
         unknowns = (Trace.Unknown, Trace.Unknown)
+        avoid_right = ((pos + RIGHT) == avoid)
+        avoid_left = ((pos + LEFT) == avoid)
+        avoid_up = ((pos + UP) == avoid)
+        avoid_down = ((pos + DOWN) == avoid)
+
         if up == Trace.Open:
             if (right, down) == unknowns:
-                if pos.rel(Dir.RIGHT) == avoid:
+                if avoid_right:
                     return Tiles.UD
-                if pos.rel(Dir.DOWN) == avoid:
+                elif avoid_down:
                     return Tiles.UR
             elif (right, left) == unknowns:
-                if pos.rel(Dir.RIGHT) == avoid:
+                if avoid_right:
                     return Tiles.UL
-                if pos.rel(Dir.LEFT) == avoid:
+                elif avoid_left:
                     return Tiles.UR
             elif (left, down) == unknowns:
-                if pos.rel(Dir.DOWN) == avoid:
+                if avoid_down:
                     return Tiles.UL
-                if pos.rel(Dir.LEFT) == avoid:
+                elif avoid_left:
                     return Tiles.UD
 
         elif right == Trace.Open:
             if (up, down) == unknowns:
-                if pos.rel(Dir.UP) == avoid:
+                if avoid_up:
                     return Tiles.DR
-                if pos.rel(Dir.DOWN) == avoid:
+                elif avoid_down:
                     return Tiles.UR
             elif (up, left) == unknowns:
-                if pos.rel(Dir.UP) == avoid:
+                if avoid_up:
                     return Tiles.LR
-                if pos.rel(Dir.LEFT) == avoid:
+                elif avoid_left:
                     return Tiles.UR
             elif (down, left) == unknowns:
-                if pos.rel(Dir.DOWN) == avoid:
+                if avoid_down:
                     return Tiles.LR
-                if pos.rel(Dir.LEFT) == avoid:
+                elif avoid_left:
                     return Tiles.DR
 
         elif down == Trace.Open:
             if (up, right) == unknowns:
-                if pos.rel(Dir.UP) == avoid:
+                if avoid_up:
                     return Tiles.DR
-                if pos.rel(Dir.RIGHT) == avoid:
+                elif avoid_right:
                     return Tiles.UD
             elif (up, left) == unknowns:
-                if pos.rel(Dir.UP) == avoid:
+                if avoid_up:
                     return Tiles.DL
-                if pos.rel(Dir.LEFT) == avoid:
+                elif avoid_left:
                     return Tiles.UD
             elif (right, left) == unknowns:
-                if pos.rel(Dir.RIGHT) == avoid:
+                if avoid_right:
                     return Tiles.DL
-                if pos.rel(Dir.LEFT) == avoid:
+                elif avoid_left:
                     return Tiles.DR
 
         elif left == Trace.Open:
             if (up, right) == unknowns:
-                if pos.rel(Dir.UP) == avoid:
+                if avoid_up:
                     return Tiles.LR
-                if pos.rel(Dir.RIGHT) == avoid:
+                elif avoid_right:
                     return Tiles.UL
             elif (up, down) == unknowns:
-                if pos.rel(Dir.UP) == avoid:
+                if avoid_up:
                     return Tiles.DL
-                if pos.rel(Dir.DOWN) == avoid:
+                elif avoid_down:
                     return Tiles.UL
             elif (right, down) == unknowns:
-                if pos.rel(Dir.DOWN) == avoid:
+                if avoid_down:
                     return Tiles.LR
-                if pos.rel(Dir.RIGHT) == avoid:
+                elif avoid_right:
                     return Tiles.DL
 
         return None
@@ -260,72 +226,60 @@ class SoftServe:
 
     def print(self):
         for y in range(self.max_row):
-            print(''.join(self.mainboard[(y, x)] for x in range(self.max_col)))
+            print(''.join(self.mainboard[(y + x * 1j)] for x in range(self.max_col)))
 
-    def simplify_graph(self):
-        # 1: Simplify that fucking graph
-        #
-        # Find all damaged traces next to a partial connection
-        # Follow each such connection to its other end
-        # Store the ((y,x),direction) pairs.
-
+    def find_long_paths(self):
+        # Possible improvement:
+        # Don't throw away previously found paths, extend and/or join them instead.
+        # I'm tired of this code now so that'll have to wait.
         def follow_trace(_from, _direction):
-            tile = self.at(_from)
+            tile = self.mainboard.get(_from)
             _prev_from = _from
             while tile != Tiles.DAMAGE:
-                _direction = SHAPES[tile or ''].move_through(_direction)
-                _prev_from = _from
-                _from = _from.rel(_direction)
-                tile = self.at(_from)
+                _direction = SHAPES[tile].move_through(_direction)
+                _prev_from, _from = _from, _from + _direction
+                tile = self.mainboard.get(_from)
 
-            return _prev_from, _direction.reverse()
+            return _prev_from, -_direction
 
         start_nodes = set()
 
         for pos in self.damaged:
-            p = Pos(*pos)
-            for direction in Dir.UP, Dir.RIGHT, Dir.DOWN, Dir.LEFT:
-                if self.connect_from(direction, p) == Trace.Open:
-                    start_nodes.add((p.rel(direction), direction))
+            for direction in UP, RIGHT, DOWN, LEFT:
+                if self.connect_from(direction, pos) == Trace.Open:
+                    start_nodes.add((pos + direction, direction))
 
         paths = dict()
         while start_nodes:
             start, start_dir = start_nodes.pop()
             end, end_dir = follow_trace(start, start_dir)
             start_nodes.discard((end, end_dir))
-            paths[(start, start_dir.reverse())] = (end, end_dir.reverse())
-            paths[(end, end_dir.reverse())] = (start, start_dir.reverse())
+            paths[(start, -start_dir)] = (end, -end_dir)
+            paths[(end, -end_dir)] = (start, -start_dir)
 
         return paths
 
     def connect_the_loop(self):
-        def find_candidates(_paths):
-            _q = list()
-            for start, end in _paths.items():
-                s_start = start[0].rel(start[1])
-                s_end = end[0].rel(end[1])
-                if abs(s_start.y - s_end.y) + abs(s_start.x - s_end.x) == 1:
-                    _q.append((start, end))
-            return _q
+        def find_candidates():
+            _paths = self.find_long_paths()
+            return [
+                (_s, _e)
+                for _s, _e in _paths.items()
+                if abs(sum(_s) - sum(_e)) == 1.0
+            ]
 
-        paths = self.simplify_graph()
-        q = find_candidates(paths)
+        q = find_candidates()
         while q:
-            (start, start_dir), (end, end_dir) = q.pop()
-            search = start.rel(start_dir)
-            yx_search = (search.y, search.x)
-            if tile := self.deduce(yx_search, end.rel(end_dir)):
-                self.mainboard[yx_search] = tile
-                self.damaged.discard(yx_search)
+            start, end = q.pop()
+            search = sum(start)
+            if tile := self.deduce(search, sum(end)):
+                self.mainboard[search] = tile
+                self.damaged.discard(search)
+                self.deduce_traces()
                 if not self.damaged:
                     return
-                self.deduce_traces()
-                paths = self.simplify_graph()
-                q = find_candidates(paths)
-            else:
-                self.deduce(yx_search, end.rel(end_dir))
 
-        return
+                q = find_candidates()
 
 
 class Dec09(Day, year=2026, day=9, title='Peaceful Parlor'):
