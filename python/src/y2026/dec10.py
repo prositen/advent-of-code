@@ -69,7 +69,7 @@ class Region:
         return 0
 
 
-class Dec10(Day, year=2026, day=10):
+class Dec10(Day, year=2026, day=10, title='Icy Expanse'):
 
     @staticmethod
     def parse_instructions(instructions):
