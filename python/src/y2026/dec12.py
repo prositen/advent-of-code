@@ -43,16 +43,10 @@ class Workshop:
         self.INF = sys.maxsize
         self.calculate_mundane_distances()
 
-    def mundane(self, room):
-        return self.rooms[room]['mundane']
-
-    def recursive(self, room):
-        return self.rooms[room]['recursive']
-
     def calculate_mundane_distances(self):
 
         for name in self.rooms:
-            mundane = self.mundane(name)
+            mundane = self.rooms[name]['mundane']
             costs = dict()
             for _entry in self.exits:
                 for _exit in set(self.exits.keys()) - {_entry}:
@@ -78,7 +72,7 @@ class Workshop:
 
             for room in self.rooms:
 
-                rec = self.recursive(room)
+                rec = self.rooms[room]['recursive']
                 costs[room] = dict()
                 for _entry in self.exits:
                     entry_costs = self.bfs(
