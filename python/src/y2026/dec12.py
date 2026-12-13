@@ -8,12 +8,13 @@ from python.src.common import Day, timer, Timer
 Idea: 
 
 1 - verify that there is only one exit per side for the mundane rooms
-2 - calculate the shortest distances between exits within each mundane room
-3 - use these distances as weights for the expanded map +1 to step between rooms
-4 - assume that there is only one exit per side for the expanded rooms
+2 - assume that there is only one exit per side for the expanded rooms
     (it's a big assumption! revisit if it fails)
-5 - return distance between L and R 
-6 - Remember to add the distance needed to exit each room.
+3 - calculate the shortest distances between exits within each mundane room
+4 - use these distances as weights for the expanded map +1 to step between rooms
+5 - It's not enough to reach the exit, we also need to leave. Add the cost to exit the last room. 
+6 - return distance between L and R 
+
 """
 
 
@@ -25,21 +26,14 @@ class Workshop:
         self.width = width
 
         self.exits = {
-            'U': (self.width // 2),
-            'D': (self.height - 1) * self.width + (self.width // 2),
-            'L': (self.height // 2) * self.width,
-            'R': (self.height // 2) * self.width + (self.width - 1),
+            -1: (self.width // 2) * 1j,
+            1: (self.height - 1) + (self.width // 2) * 1j,
+            -1j: (self.height // 2),
+            1j: (self.height // 2) + (self.width - 1) * 1j,
         }
 
-        self.deltas = {
-            'U': -self.width,
-            'D': self.width,
-            'L': -1,
-            'R': 1,
-        }
-        self.reverse = {
-            'D': 'U', 'U': 'D', 'L': 'R', 'R': 'L',
-        }
+        self.deltas = {-1, 1, -1j, 1j}
+
         self.INF = sys.maxsize
         self.calculate_mundane_distances()
 
@@ -66,17 +60,14 @@ class Workshop:
             for name in self.rooms
         }
         for level in range(steps + 1):
-            # search using costs from last level
 
             costs = dict()
-
             for room in self.rooms:
-
-                rec = self.rooms[room]['recursive']
                 costs[room] = dict()
                 for _entry in self.exits:
+                    # search using costs from last level
                     entry_costs = self.bfs(
-                        rec,
+                        self.rooms[room]['recursive'],
                         self.exits[_entry],
                         _entry,
                         prev_costs,
@@ -84,23 +75,26 @@ class Workshop:
                     for _exit in self.exits:
                         if distance := entry_costs.get(_exit):
                             costs[room][(_entry, _exit)] = distance
+                            # With the test data the below row was not needed.
+                            # Real data crashes unless I added the reverse cost.
+                            # I had no patience left to figure out why.
                             costs[room][(_exit, _entry)] = distance
 
             prev_costs = costs
 
-        return prev_costs['T'][('L', 'R')]
+        return prev_costs['T'][(-1j, 1j)]
 
     def bfs(
-        self,
-        room_map: dict[int, str],
-        start: int,
-        came_from: str,
-        node_costs: dict[str, dict[tuple[str, str], int]],
+            self,
+            room_map: dict[complex, str],
+            start: complex,
+            came_from: complex,
+            node_costs: dict[str, dict[tuple[complex, complex], int]],
     ):
 
         costs = dict()
 
-        q = deque[tuple[int, str, int]]([(start, came_from, 0)])
+        q = deque[tuple[complex, complex, int]]([(start, came_from, 0)])
 
         exit_costs = dict()
         while q:
@@ -111,27 +105,28 @@ class Workshop:
             costs[pos] = steps
             r = room_map[pos]
 
-            for go_to in set(self.deltas.keys()) - {came_from}:
+            for go_to in self.deltas - {came_from}:
                 step_costs = node_costs[r].get((came_from, go_to), self.INF)
                 if step_costs == self.INF:
                     continue
 
-                next_pos = pos + self.deltas[go_to]
+                next_pos = pos + go_to
                 next_steps = steps + step_costs
                 if pos == self.exits[go_to]:
                     exit_costs[go_to] = min(exit_costs.get(pos, self.INF), next_steps)
                 if next_pos in room_map:
                     q.append((
-                        next_pos, self.reverse[go_to], next_steps + 1,
+                        next_pos, -go_to, next_steps + 1,
                     ))
 
         return exit_costs
 
     def dfs(
-        self,
-        room_map: dict[int, str], from_pos, to_pos,
+            self,
+            room_map: dict[complex, str],
+            from_pos: complex, to_pos: complex,
     ):
-        q = deque[tuple[int, int]]([(from_pos, 0)])
+        q = deque[tuple[complex, int]]([(from_pos, 0)])
         visited = set()
         while q:
             pos, dist = q.popleft()
@@ -141,7 +136,7 @@ class Workshop:
                 return dist
 
             visited.add(pos)
-            for _dir in self.deltas.values():
+            for _dir in self.deltas:
                 next_pos = pos + _dir
                 if room_map.get(next_pos) == '.':
                     q.appendleft((next_pos, dist + 1))
@@ -157,10 +152,10 @@ class Dec12(Day, year=2026, day=12, title='Unfathomable Workshop'):
         width = len(g[1][0])
         return {
             room[0][6]: {
-                'recursive': {x + y * width: c
-                    for y, row in enumerate(recursive) for x, c in enumerate(row)},
-                'mundane': {x + y * width: c
-                    for y, row in enumerate(mundane) for x, c in enumerate(row)},
+                'recursive': {x * 1j + y: c
+                              for y, row in enumerate(recursive) for x, c in enumerate(row)},
+                'mundane': {x * 1j + y: c
+                            for y, row in enumerate(mundane) for x, c in enumerate(row)},
             }
             for room, recursive, mundane, _ in
             zip_longest(g[0::4], g[1::4], g[2::4], g[3::4])
