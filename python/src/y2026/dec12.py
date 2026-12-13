@@ -75,14 +75,13 @@ class Workshop:
             # search using costs from last level
 
             costs = dict()
-            all_paths = dict()
+
             for room in self.rooms:
 
                 rec = self.recursive(room)
                 costs[room] = dict()
-                all_paths[room] = dict()
                 for _entry in self.exits:
-                    entry_costs, paths = self.bfs(
+                    entry_costs = self.bfs(
                         rec,
                         self.exits[_entry],
                         _entry,
@@ -91,11 +90,9 @@ class Workshop:
                     for _exit in self.exits:
                         if distance := entry_costs.get(_exit):
                             costs[room][(_entry, _exit)] = distance
-                            all_paths[room][(_entry, _exit)] = paths.get(
-                                self.exits[_exit],
-                            )
+                            costs[room][(_exit, _entry)] = distance
+
             prev_costs = costs
-            # print('Result', prev_costs['T'][('L', 'R')])
 
         return prev_costs['T'][('L', 'R')]
 
@@ -109,16 +106,15 @@ class Workshop:
 
         costs = dict()
 
-        q = deque[tuple[int, str, int, list]]([(start, came_from, 0, [])])
-        paths = {}
+        q = deque[tuple[int, str, int]]([(start, came_from, 0)])
+
         exit_costs = dict()
         while q:
-            pos, came_from, steps, path = q.popleft()
+            pos, came_from, steps = q.popleft()
 
             if costs.get(pos, self.INF) < steps:
                 continue
             costs[pos] = steps
-            paths[pos] = path
             r = room_map[pos]
 
             for go_to in set(self.deltas.keys()) - {came_from}:
@@ -133,10 +129,9 @@ class Workshop:
                 if next_pos in room_map:
                     q.append((
                         next_pos, self.reverse[go_to], next_steps + 1,
-                        path + [(go_to, r, next_steps)],
                     ))
 
-        return exit_costs, paths
+        return exit_costs
 
     def dfs(
         self,
